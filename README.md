@@ -4,17 +4,41 @@
 
 双击 `index.html` 可以使用单机模式。
 
-## 多人网页模式
+## 本地运行
 
-多人共享奖池需要运行 Node.js 服务器。Node.js 18 或更高版本即可，无需额外依赖：
+安装 Node.js 20 或更高版本后，在项目目录执行：
 
 ```bash
-node server.js
+npm install
+npm start
 ```
 
-然后打开 `http://localhost:3000`。如果要让其他电脑访问，需要把整个项目部署到一台有公网地址的服务器，并开放端口，或部署到支持 Node.js 的平台（例如 Render、Railway、Fly.io）。所有玩家访问同一个网址时，会自动生成玩家编号，并通过实时连接同步奖池。
+打开 `http://localhost:3000`。本地数据会保存到 `data/game.json`；`.gitignore` 会阻止它被上传到 GitHub。
 
-当前服务器使用内存保存数据，服务器重启后会重置玩家和奖池。正式长期运营时建议把玩家、投注和奖池数据接入数据库，并增加管理员开奖权限。
+## Render 部署与持久化
+
+网页采用每 5 秒同步一次奖池的 HTTP 接口。Render 免费服务的本地文件可能在重启、实例替换或重新部署时丢失，因此要在 Render 为 Web Service 配置 `DATABASE_URL`：
+
+1. 在 Render Dashboard 创建 PostgreSQL 数据库。
+2. 打开 Web Service → **Environment** → **Add Environment Variable**。
+3. Key 填 `DATABASE_URL`，Value 粘贴 PostgreSQL 数据库的 Internal Database URL，然后保存。
+4. 在 Web Service → **Manual Deploy** → **Deploy latest commit** 重新部署。
+
+启动时会自动建表并初始化奖池。已有的临时文件数据不会自动迁移进数据库；首次启用数据库时会按 5000 万初始化。之后刷新网页、服务器重启和代码重新部署都会从数据库恢复奖池、玩家和开奖记录。请在 Render 数据库页面查看备份和到期策略。
+
+如果 Render 的 **Blueprint** 页面要求 `DATABASE_URL`，创建数据库后将数据库的 Internal Database URL 填入该环境变量，再创建或部署 Web Service。不要公开或提交这个 URL。
+
+所有人进入页面都会获得唯一账号，初始密码统一为 `cjdlt666`。页面使用 HttpOnly 登录 Cookie，账号密码输入只用于登录；修改账号会检查唯一性，玩家自己的投注和记录跟账号一起保留。每个玩家累计在线 15 分钟获得 ¥50，同账号多标签页不会重复计算同一段在线时间。
+
+## 游戏同步说明
+
+- 每 5 秒自动同步余额、总投注数和共享奖池。
+- 投注金额进入奖池，开奖后返奖并从奖池扣除。
+- 一期只生成一组开奖号码，用来结算所有玩家的待开奖投注。
+- 当应付奖金超过奖池余额时，按各中奖票面奖金比例分配，避免奖池变成负数。
+- 修改代码并推送到 Render 连接的 GitHub 分支后，Render 自动部署；更新页面即可看到新版本。
+
+这个项目是娱乐模拟器；统一密码不具备真实账户系统的安全强度，请勿用于真实资金或敏感信息。
 
 ## 功能
 
