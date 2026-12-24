@@ -1,0 +1,7 @@
+services:
+  - type: web
+    name: super-dalotto-simulator
+    runtime: node
+    buildCommand: npm install
+    startCommand: node server.js
+    healthCheckPath: /
