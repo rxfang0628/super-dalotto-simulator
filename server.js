@@ -45,6 +45,15 @@ function issueSession(req, res, player) {
   const secure = req.headers['x-forwarded-proto'] === 'https' || req.socket.encrypted;
   res.setHeader('Set-Cookie', COOKIE + '=' + token + '; HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000' + (secure ? '; Secure' : ''));
 }
+function destroyCurrentSession(req, keep) {
+  const token = sessionToken(req);
+  const hash = tokenHash(token);
+  const session = data.sessions[hash];
+  if (!session) return;
+  const player = data.players[session.playerId];
+  delete data.sessions[hash];
+  if (!keep && player) delete data.players[player.id];
+}
 function view(player) {
   return { playerId: player.id, account: player.account, defaultPassword: PASSWORD, playerBalance: player.balance, jackpot: data.jackpot, totalBets: data.totalBets, totalWins: data.totalWins, round: data.round, pending: player.pending, lastDraw: player.lastDraw, lastResults: player.lastResults, history: player.history, playMs: player.playMs, storage: pool ? 'postgres' : 'file', durable: Boolean(pool || process.env.DATA_DIR) };
 }
@@ -153,13 +162,24 @@ async function transaction(action) {
 async function api(req, res, url, input) {
   const route = req.method + ' ' + url.pathname;
   if (route === 'POST /api/session') {
-    let player = currentPlayer(req, true);
-    if (!player && input.account) player = login(input);
-    if (!player) player = createPlayer();
-    if (!currentPlayer(req, true)) issueSession(req, res, player);
+    // Every fresh page visit starts a fresh anonymous account. Returning to a
+    // retained account is an explicit action through /api/login.
+    destroyCurrentSession(req, false);
+    const player = createPlayer();
+    issueSession(req, res, player);
     return view(player);
   }
-  if (route === 'POST /api/login') { const player = login(input); issueSession(req, res, player); return view(player); }
+  if (route === 'POST /api/login') {
+    const previous = currentPlayer(req, true);
+    const player = login(input);
+    if (previous && previous.id !== player.id) destroyCurrentSession(req, Boolean(input.keepCurrent));
+    issueSession(req, res, player);
+    return view(player);
+  }
+  if (route === 'POST /api/session/end') {
+    destroyCurrentSession(req, Boolean(input.keep));
+    return { ok: true };
+  }
   const player = currentPlayer(req);
   if (route === 'GET /api/state') return view(player);
   if (route === 'POST /api/presence') { present(player); return view(player); }

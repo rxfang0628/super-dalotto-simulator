@@ -7,6 +7,7 @@ let synchronizing = false;
 let sessionSeconds = 0;
 let identityVersion = 0;
 let credentials = readLocal('dalotto.credentials', null);
+let sessionEnded = false;
 function readLocal(key, fallback) { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch (_) { return fallback; } }
 function writeLocal(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); } catch (_) {} }
 function escapeHTML(value) { return String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]); }
@@ -53,7 +54,15 @@ function renderTabs() {
   $('betTabs').querySelectorAll('button').forEach(button => button.onclick = () => { state.active = Number(button.dataset.index); renderTabs(); ui(); });
 }
 function pick(max, count) { const values = new Set(); while (values.size < count) values.add(Math.floor(Math.random() * max) + 1); return [...values].sort((a, b) => a - b); }
-function options() { const count = state.drafts.length, mult = Number($('multiplier').value), add = Number($('addOn').value); return { count, mult, add, cost: count * (2 * mult + add) }; }
+function selectedCount() { return state.drafts.length; }
+function setBetCount(value) {
+  const count = Math.max(1, Math.min(100, Math.floor(Number(value) || 1)));
+  $('betCountCustom').value = count;
+  const shortcut = [...$('betCount').options].find(option => Number(option.value) === count);
+  $('betCount').value = shortcut ? String(count) : '';
+  ensureDrafts(count);
+}
+function options() { const count = selectedCount(), mult = Number($('multiplier').value), add = Number($('addOn').value); return { count, mult, add, cost: count * (2 * mult + add) }; }
 function ui() {
   const o = options(), complete = state.drafts.every(draft => draft.front.length === 5 && draft.back.length === 2);
   $('buyBtn').disabled = !state.ready || state.busy || !complete || state.balance < o.cost;
@@ -118,7 +127,7 @@ function syncFromServer(data, version = identityVersion) {
   state.playerId = data.playerId; state.account = data.account; state.balance = data.playerBalance; state.jackpot = data.jackpot;
   state.bets = data.totalBets; state.wins = data.totalWins; state.round = data.round; state.pending = data.pending || [];
   state.lastResults = data.lastResults || []; state.lastDraw = data.lastDraw; state.history = data.history || []; state.playMs = data.playMs || 0; state.ready = true;
-  credentials = { account: data.account, password: data.defaultPassword }; writeLocal('dalotto.credentials', credentials);
+  credentials = { account: data.account, password: data.defaultPassword };
   $('playerId').textContent = state.account; $('accountNumber').textContent = state.account; $('loginBtn').textContent = '账号登录 / 切换';
   $('syncStatus').textContent = '已连接 · 所有玩家共享奖池';
   $('jackpotSync').textContent = `每 5 秒同步 · 更新于 ${new Date().toLocaleTimeString('zh-CN', { hour12: false })}`;
@@ -133,7 +142,7 @@ async function api(route, body) {
 }
 async function initServer() {
   try {
-    const data = await api('/api/session', credentials || {}); syncFromServer(data);
+    const data = await api('/api/session', {}); syncFromServer(data);
     await synchronize();
   } catch (error) {
     state.ready = false; ui(); $('syncStatus').textContent = '连接失败'; $('ticketHint').textContent = error.message;
@@ -149,7 +158,7 @@ async function synchronize() {
   catch (error) { $('syncStatus').textContent = '同步中断，将自动重试'; $('jackpotSync').textContent = '余额可能过期 · 正在重连'; if (error.status === 401) { state.ready = false; $('accountHint').textContent = '登录已失效，请使用底部账号重新登录。'; ui(); } }
   finally { synchronizing = false; }
 }
-async function initRetry() { if (synchronizing) return; synchronizing = true; try { syncFromServer(await api('/api/session', credentials || {})); } catch (_) {} finally { synchronizing = false; } }
+async function initRetry() { if (synchronizing) return; synchronizing = true; try { syncFromServer(await api('/api/session', {})); } catch (_) {} finally { synchronizing = false; } }
 async function action(route, body) {
   if (state.busy || !state.ready) return null;
   state.busy = true; ui();
@@ -166,20 +175,23 @@ async function buy() {
   if (result) { $('ticketHint').textContent = `${tickets.length} 注投注成功，${money(result.cost)} 已加入共享奖池。`; state.drafts = Array.from({ length: o.count }, () => ({ front: [], back: [] })); state.active = 0; ensureDrafts(o.count); }
 }
 build('frontNumbers', 35, 'front'); build('backNumbers', 12, 'back'); ensureDrafts(1);
-$('betCount').onchange = event => ensureDrafts(Number(event.target.value));
+$('betCount').onchange = event => { $('betCountCustom').value = event.target.value; ensureDrafts(Number(event.target.value)); };
+$('betCountCustom').onchange = event => setBetCount(event.target.value);
+$('betCountCustom').oninput = event => { const value = Number(event.target.value); if (Number.isInteger(value) && value >= 1 && value <= 100) setBetCount(value); };
 $('randomBtn').onclick = () => { activeDraft().front = pick(35, 5); activeDraft().back = pick(12, 2); renderTabs(); ui(); };
+$('randomAllBtn').onclick = () => { state.drafts.forEach(draft => { draft.front = pick(35, 5); draft.back = pick(12, 2); }); state.active = 0; renderTabs(); ui(); $('ticketHint').textContent = `已为 ${state.drafts.length} 注生成互不影响的随机号码，请确认后投注。`; };
 $('clearBtn').onclick = () => { activeDraft().front = []; activeDraft().back = []; renderTabs(); ui(); };
 $('buyBtn').onclick = buy; $('drawBtn').onclick = () => action('/api/draw', {});
 ['multiplier', 'addOn'].forEach(id => $(id).addEventListener('change', ui));
 $('historyFilter').onchange = applyFilter;
 $('claimBtn').textContent = '在线奖励自动到账';
-$('loginBtn').onclick = () => { $('loginAccount').value = state.account || credentials?.account || ''; $('loginError').textContent = ''; $('loginDialog').showModal(); };
+$('loginBtn').onclick = () => { $('loginAccount').value = credentials?.account || ''; $('loginError').textContent = ''; $('loginDialog').showModal(); };
 document.querySelectorAll('[data-close]').forEach(button => button.onclick = () => $(button.dataset.close).close());
 $('loginForm').onsubmit = async event => {
   event.preventDefault(); if (state.busy) { $('loginError').textContent = '请等待当前操作完成'; return; }
   state.busy = true; ui(); $('loginSubmit').disabled = true;
   identityVersion++;
-  try { const data = await api('/api/login', { account: $('loginAccount').value, password: $('loginPassword').value }); syncFromServer(data); state.drafts = [{ front: [], back: [] }]; state.active = 0; $('betCount').value = '1'; ensureDrafts(1); $('loginDialog').close(); $('accountHint').textContent = '登录成功，已恢复该账号的余额和记录。'; }
+    try { const data = await api('/api/login', { account: $('loginAccount').value, password: $('loginPassword').value, keepCurrent: $('keepAccount').checked }); syncFromServer(data); state.drafts = [{ front: [], back: [] }]; state.active = 0; $('betCount').value = '1'; $('betCountCustom').value = '1'; ensureDrafts(1); credentials = { account: data.account, password: data.defaultPassword }; $('loginDialog').close(); $('accountHint').textContent = '登录成功，已恢复该账号的余额和记录；如需下次继续，请勾选保留账号。'; }
   catch (error) { $('loginError').textContent = error.message; }
   finally { state.busy = false; $('loginSubmit').disabled = false; ui(); }
 };
@@ -200,5 +212,15 @@ setInterval(() => {
   sessionSeconds++; $('gameTime').textContent = `${pad(Math.floor(sessionSeconds / 60))}:${pad(sessionSeconds % 60)}`;
   const left = Math.ceil((900000 - state.playMs) / 1000); $('nextIncome').textContent = `距离下次奖励约 ${pad(Math.floor(left / 60))}:${pad(left % 60)}`;
 }, 1000);
-if (ONLINE) { initServer(); setInterval(synchronize, 5000); window.addEventListener('focus', synchronize); }
+function endSession() {
+  if (!ONLINE || !state.ready || sessionEnded) return;
+  sessionEnded = true;
+  const keep = $('keepAccount').checked;
+  if (keep) writeLocal('dalotto.credentials', { account: state.account, password: 'cjdlt666' });
+  else { credentials = null; try { localStorage.removeItem('dalotto.credentials'); } catch (_) {} }
+  const body = JSON.stringify({ keep });
+  const blob = new Blob([body], { type: 'application/json' });
+  if (!navigator.sendBeacon('/api/session/end', blob)) fetch('/api/session/end', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive: true, credentials: 'same-origin' }).catch(() => {});
+}
+if (ONLINE) { initServer(); setInterval(synchronize, 5000); window.addEventListener('focus', synchronize); window.addEventListener('pagehide', endSession); window.addEventListener('beforeunload', endSession); }
 else { $('syncStatus').textContent = '请通过服务器网址访问'; $('accountNumber').textContent = '需连接服务器'; $('ticketHint').textContent = '本版本含共享奖池和账号功能，请运行 node server.js 后打开 http://localhost:3000，或访问部署后的网址。'; $('loginBtn').disabled = true; }
