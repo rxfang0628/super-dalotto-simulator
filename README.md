@@ -38,6 +38,12 @@ npm start
 - 当应付奖金超过奖池余额时，按各中奖票面奖金比例分配，避免奖池变成负数。
 - 修改代码并推送到 Render 连接的 GitHub 分支后，Render 自动部署；更新页面即可看到新版本。
 
+### 号码不显示时的公网更新
+
+如果公网页面显示“投注区”但没有号码，先检查浏览器控制台是否出现 `script.js` 的语法错误。请把项目中的 `index.html`、`styles.css`、`script.js`、`server.js`、`package.json`、`package-lock.json`、`render.yaml` 和 `README.md` 一起上传到 Render 连接的 GitHub 仓库根目录，并提交（Commit changes）。Render 通常会自动开始新的部署；也可以在 Render 的 **Manual Deploy → Deploy latest commit** 手动触发。
+
+部署完成后，用 `https://你的域名.onrender.com/?v=2` 打开，或按 `Ctrl+F5` 强制刷新。正常页面应当显示前区 35 个和后区 12 个号码；浏览器控制台不应再有 `script.js` 的 `SyntaxError`。
+
 这个项目是娱乐模拟器；统一密码不具备真实账户系统的安全强度，请勿用于真实资金或敏感信息。
 
 ## 功能
